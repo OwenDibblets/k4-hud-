@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>K4 HUD</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="theme-color" content="#000000">
+<meta name="claude:search" content="A wide, short heads-up display strip for a car dash, in a bold monospace cyberpunk style. Big speed in the center, a cyan turn arrow with distance and street on the left, a yellow speed-limit block that appears only when 7 mph over, an engine-hot warning, and animated amber/red blind spot bars on the edges. Black background, mirror mode for windshield reflection, night dimming, selectable strip shape and a demo mode.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--fg:#ffffff;--cyan:#3debff;--yellow:#fcee0a;--amber:#ffb020;--red:#ff3b55;--over:#ff4a5c;--magenta:#ff2bd6;--dim:1}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:#000;color:var(--fg);font-family:"Space Mono",ui-monospace,Menlo,Consolas,monospace;font-weight:700;overflow:hidden;user-select:none}
+#frame{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
+#warp{position:relative;transform-origin:center center}
+#stage{position:absolute;inset:0;container-type:size;opacity:var(--dim);transition:opacity .4s;outline:1px dashed #1c2a24;overflow:hidden}
+#stage.mirror{transform:scaleX(-1)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><filter id="bowf" filterUnits="userSpaceOnUse" x="0" y="0" width="100" height="100" color-interpolation-filters="sRGB"><feImage id="bowmap" x="0" y="0" width="100" height="100" preserveAspectRatio="none" result="m"/><feDisplacementMap id="bowdisp" in="SourceGraphic" in2="m" scale="0" xChannelSelector="R" yChannelSelector="G"/></filter></svg>
+<div id="frame">
+<div id="warp">
+<div id="stage">
+
+<style>
+/* ---------- layout: left = navigation, center = speed, right = limit / warning ---------- */
+#grid{position:absolute;inset:0;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;padding:0 5cqh;transition:padding .3s ease}
+#stage.lon #grid{padding-left:25cqh}
+#stage.ron #grid{padding-right:25cqh}
+
+/* ---------- blind spot bars: slide in from the edge, chevrons chase toward the car ---------- */
+.bs{position:absolute;top:0;bottom:0;width:19cqh;display:flex;align-items:center;justify-content:center;background:var(--amber);transition:transform .25s cubic-bezier(.2,.8,.2,1)}
+#bsL{left:0;transform:translateX(-100%)}
+#bsR{right:0;transform:translateX(100%)}
+#bsL.l1,#bsL.l2,#bsR.l1,#bsR.l2{transform:translateX(0)}
+.bs.l2{background:var(--red);animation:bsflash .45s steps(2) infinite}
+.bs svg{width:12cqh;height:40cqh}
+#bsR svg{transform:scaleX(-1)}
+.bs svg path{fill:none;stroke:#000;stroke-width:9;stroke-linecap:square;opacity:.25;animation:chase 0.9s linear infinite}
+.bs.l2 svg path{stroke:#fff}
+.bs svg path:nth-child(1){animation-delay:.2s}
+.bs svg path:nth-child(2){animation-delay:.1s}
+.bs svg path:nth-child(3){animation-delay:0s}
+@keyframes chase{0%{opacity:.2}30%{opacity:1}60%,100%{opacity:.2}}
+@keyframes bsflash{50%{opacity:.4}}
+
+/* ---------- navigation ---------- */
+#turn{display:flex;align-items:center;gap:6cqh;min-width:0;animation:rise .6s .15s both cubic-bezier(.2,.8,.2,1)}
+#turn.swap{animation:slidein .45s cubic-bezier(.2,.8,.2,1) both}
+#arrow{width:46cqh;height:46cqh;flex:none;transition:transform .35s cubic-bezier(.3,1.4,.5,1);filter:drop-shadow(0 0 2cqh rgba(61,235,255,.55))}
+#arrow path{fill:none;stroke:var(--cyan);stroke-width:12;stroke-linecap:square;stroke-linejoin:miter}
+#turn.near #arrow path{animation:nudge .8s ease-in-out infinite}
+#tt{min-width:0}
+#dist{font-size:30cqh;line-height:1;white-space:nowrap;color:var(--cyan)}
+#dist.pop{animation:pop .3s ease-out}
+#street{font-size:16cqh;line-height:1.15;margin-top:2cqh;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-transform:uppercase;color:#fff}
+@keyframes nudge{0%,100%{transform:translateY(0)}50%{transform:translateY(-9px)}}
+@keyframes pop{0%{transform:scale(1.12);color:#fff}100%{transform:scale(1)}}
+@keyframes slidein{from{opacity:0;transform:translateX(-8cqh)}to{opacity:1;transform:none}}
+@keyframes rise{from{opacity:0;transform:translateY(5cqh)}to{opacity:1;transform:none}}
+
+/* ---------- speed ---------- */
+#speedWrap{text-align:center;padding:0 2cqh;animation:rise .6s both cubic-bezier(.2,.8,.2,1)}
+#speed{font-size:80cqh;line-height:.8;letter-spacing:-.06em;font-variant-numeric:tabular-nums;transition:color .2s}
+#speed.over{color:var(--over);animation:glitch 3.2s steps(1) infinite}
+#unit{font-size:13cqh;letter-spacing:.3em;padding-left:.3em;margin-top:6cqh}
+@keyframes glitch{
+  0%,90%,100%{text-shadow:none;transform:none}
+  91%{text-shadow:1.6cqh 0 var(--cyan),-1.6cqh 0 var(--yellow);transform:translateX(.8cqh)}
+  93%{text-shadow:-1.6cqh 0 var(--magenta),1.6cqh 0 var(--cyan);transform:translateX(-.8cqh)}
+  95%{text-shadow:none;transform:none}
+}
+
+/* ---------- right side: limit block (only when over) / engine hot warning ---------- */
+#right{justify-self:end;position:relative;width:66cqh;height:66cqh;min-width:0}
+#right>div{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;opacity:0;visibility:hidden;transform:translateX(6cqh) scale(.9);transition:opacity .25s,transform .3s cubic-bezier(.2,.8,.2,1),visibility .25s}
+#right>div.on{opacity:1;visibility:visible;transform:none}
+#limit{background:var(--yellow);color:#000}
+#limit span{font-size:13cqh;letter-spacing:.1em}
+#limit b{font-size:40cqh;line-height:1}
+#limit.on{animation:limitpop .5s cubic-bezier(.2,1.4,.4,1)}
+#right>#hot{background:var(--red);color:#000;width:max-content;min-width:100%;padding:0 5cqh;left:auto;right:0;animation:hotblink 1s steps(2) infinite}
+#hot span{font-size:15cqh;line-height:1.1;white-space:nowrap}
+#hot b{font-size:32cqh;line-height:1}
+@keyframes limitpop{0%{transform:scale(.7)}100%{transform:none}}
+@keyframes hotblink{50%{opacity:.55}}
+
+/* ---------- calibration grid (shown while tuning the curve) ---------- */
+#calgrid{position:absolute;inset:0;display:none;pointer-events:none;border:1cqh solid #fff;background:linear-gradient(#fff 0 0) center/100% .8cqh no-repeat,linear-gradient(#fff 0 0) center/.8cqh 100% no-repeat,repeating-linear-gradient(90deg,rgba(61,235,255,.8) 0 .5cqh,transparent .5cqh 20cqh),repeating-linear-gradient(0deg,rgba(61,235,255,.8) 0 .5cqh,transparent .5cqh 20cqh)}
+#calgrid.on{display:block}
+
+/* ---------- a thin heartbeat line along the bottom shows the HUD is alive ---------- */
+#scan{position:absolute;left:0;right:0;bottom:0;height:1.4cqh;opacity:.7;pointer-events:none;background:linear-gradient(90deg,transparent,var(--cyan),transparent) no-repeat;background-size:28% 100%;animation:sweep 4.5s linear infinite}
+@keyframes sweep{from{background-position:-40% 0}to{background-position:140% 0}}
+</style>
+
+<div id="grid">
+  <div id="turn">
+    <svg id="arrow" viewBox="0 0 100 100"><path class="nu" d="M50 90V14M20 44L50 14L80 44"/></svg>
+    <div id="tt"><div id="dist">--</div><div id="street"></div></div>
+  </div>
+
+  <div id="speedWrap"><div id="speed">0</div><div id="unit">MPH</div></div>
+
+  <div id="right">
+    <div id="limit"><span>LIMIT</span><b id="limitN">--</b></div>
+    <div id="hot"><span>ENGINE HOT</span><b id="hotN">--</b></div>
+  </div>
+</div>
+
+<div class="bs" id="bsL"><svg viewBox="0 0 36 120" aria-label="Vehicle in left blind spot"><path d="M26 82L8 100L26 118"/><path d="M26 44L8 62L26 80"/><path d="M26 6L8 24L26 42"/></svg></div>
+<div class="bs" id="bsR"><svg viewBox="0 0 36 120" aria-label="Vehicle in right blind spot"><path d="M26 82L8 100L26 118"/><path d="M26 44L8 62L26 80"/><path d="M26 6L8 24L26 42"/></svg></div>
+<div id="scan"></div>
+<div id="calgrid"></div>
+
+</div>
+</div>
+</div>
+
+<style>
+#bar{position:fixed;left:50%;top:10px;transform:translateX(-50%);display:flex;gap:8px;z-index:5;transition:opacity .5s;flex-wrap:wrap;justify-content:center;padding:0 8px;width:100%}
+#bar.hide{opacity:0;pointer-events:none}
+#bar button{background:#14201b;color:#cfe;border:1px solid #2a3a33;border-radius:8px;padding:8px 12px;font-size:14px;font-family:ui-sans-serif,-apple-system,sans-serif;font-weight:400}
+#bar button.on{background:#0d3a29;border-color:#37ffb0}
+#cal{position:fixed;left:8px;bottom:8px;z-index:6;background:rgba(10,18,15,.94);border:1px solid #2a3a33;border-radius:10px;padding:10px 12px;width:290px;font:400 13px ui-sans-serif,-apple-system,sans-serif;color:#cfe;display:none}
+#cal.on{display:block}
+#cal h3{font:600 14px ui-sans-serif,-apple-system,sans-serif;margin-bottom:6px}
+#cal label{display:grid;grid-template-columns:78px 1fr 42px;align-items:center;gap:6px;margin:3px 0}
+#cal input[type=range]{width:100%}
+#cal output{text-align:right;color:#8fb}
+#cal .row{display:flex;gap:6px;margin-top:8px}
+#cal button{flex:1;background:#14201b;color:#cfe;border:1px solid #2a3a33;border-radius:8px;padding:7px 4px;font:400 13px ui-sans-serif,-apple-system,sans-serif}
+#nav{position:fixed;left:50%;top:8px;transform:translateX(-50%);z-index:7;width:min(94vw,460px);max-height:92vh;overflow:auto;background:rgba(10,18,15,.96);border:1px solid #2a3a33;border-radius:12px;padding:12px;font:400 14px ui-sans-serif,-apple-system,sans-serif;color:#cfe;display:none}
+#nav.on{display:block}
+#nav h3{font:600 15px ui-sans-serif,-apple-system,sans-serif;margin-bottom:8px}
+#nav input{width:100%;background:#0b1511;color:#fff;border:1px solid #2a3a33;border-radius:8px;padding:10px;font-size:16px;margin:4px 0}
+#nav .row{display:flex;gap:6px;margin-top:6px}
+#nav button{flex:1;background:#14201b;color:#cfe;border:1px solid #2a3a33;border-radius:8px;padding:10px 6px;font:400 14px ui-sans-serif,-apple-system,sans-serif;text-align:left}
+#nav .row button{text-align:center}
+#nav #nRes button{display:block;width:100%;margin-top:6px}
+#nav small{display:block;color:#8fb;margin-top:6px;line-height:1.35}
+#msg{position:fixed;bottom:8px;left:0;right:0;text-align:center;color:#8a9;font-size:13px;z-index:5;font-family:ui-sans-serif,-apple-system,sans-serif;font-weight:400}
+</style>
+<div id="bar">
+  <button id="bAspect">Shape (A)</button>
+  <button id="bMirror">Mirror (M)</button>
+  <button id="bDim">Dim (D)</button>
+  <button id="bDemo">Demo (S)</button>
+  <button id="bGps">GPS (G)</button>
+  <button id="bL">Left BSM (L)</button>
+  <button id="bR">Right BSM (R)</button>
+  <button id="bH">Hot test (H)</button>
+  <button id="bC">Calibrate (C)</button>
+  <button id="bN">Navigate (N)</button>
+</div>
+<div id="nav">
+  <h3>Navigate</h3>
+  <input id="nToken" placeholder="Mapbox token (starts with pk.)" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <input id="nDest" placeholder="Where to? (address or place)" autocomplete="off">
+  <div class="row"><button id="nGo">Search</button><button id="nStop">Stop route</button><button id="nClose">Close</button></div>
+  <div id="nRes"></div>
+  <small id="nInfo">Needs the GPS (G) to be on. The token is saved on this device.</small>
+</div>
+<div id="cal">
+  <h3>Windshield calibration</h3>
+  <label>Tilt<input type="range" id="c_tilt" min="-45" max="45" step=".5"><output></output></label>
+  <label>Yaw<input type="range" id="c_yaw" min="-45" max="45" step=".5"><output></output></label>
+  <label>Roll<input type="range" id="c_roll" min="-15" max="15" step=".1"><output></output></label>
+  <label>Curve bow<input type="range" id="c_bow" min="-30" max="30" step=".5"><output></output></label>
+  <label>Width<input type="range" id="c_sx" min="60" max="140" step="1"><output></output></label>
+  <label>Height<input type="range" id="c_sy" min="60" max="140" step="1"><output></output></label>
+  <label>Shift left/right<input type="range" id="c_dx" min="-30" max="30" step=".5"><output></output></label>
+  <label>Shift up/down<input type="range" id="c_dy" min="-30" max="30" step=".5"><output></output></label>
+  <div class="row"><button id="cGrid">Grid</button><button id="cReset">Reset</button><button id="cDone">Done</button></div>
+</div>
+<div id="msg"></div>
+
+<script>
+// ---- State: the only thing the rest of the car feeds into -------------
+const S={speed:0,limit:null,turn:{dir:'straight',dist:'--',street:''},bsL:0,bsR:0,gear:'-',rpm:null,temp:null};
+const $=id=>document.getElementById(id);
+const Q=new URLSearchParams(location.search);
+const ROT={straight:0,right:90,left:-90,'slight-right':45,'slight-left':-45,uturn:180,arrive:0};
+// The limit block only appears when you are this many mph OVER the posted limit (change with ?over=5)
+const OVER=parseFloat(Q.get('over'))||7;
+// The engine warning only appears at or above this coolant temperature in F (change with ?hot=230)
+const HOT=parseFloat(Q.get('hot'))||225;
+let overOn=false,lastTurnKey='',lastDist='';
+
+// Distances: under 1000 ft show feet, otherwise miles, so the text never gets too wide
+function fmtDist(s){
+  if(s==null||s==='')return '--';
+  const m=/^\s*([\d.,]+)\s*(ft|feet|mi|miles?)/i.exec(String(s));
+  if(!m)return String(s).toUpperCase();
+  const n=parseFloat(m[1].replace(',',''));
+  if(m[2][0].toLowerCase()==='f'){return n>=1000?(n/5280).toFixed(1)+' MI':Math.round(n)+' FT'}
+  return (n<10?n.toFixed(1):Math.round(n))+' MI';
+}
+function isNear(s,dir){
+  if(dir==='arrive')return true;
+  const m=/^\s*([\d.,]+)\s*(ft|feet)/i.exec(String(s||''));
+  return !!m&&parseFloat(m[1].replace(',',''))<=500;
+}
+// Street names: shorten common words so they fit at a readable size
+const ABBR=[[/\bAVENUE\b/i,'AVE'],[/\bROAD\b/i,'RD'],[/\bSTREET\b/i,'ST'],[/\bBOULEVARD\b/i,'BLVD'],[/\bDRIVE\b/i,'DR'],[/\bLANE\b/i,'LN'],[/\bHIGHWAY\b/i,'HWY'],[/\bPARKWAY\b/i,'PKWY'],[/\bCOURT\b/i,'CT'],[/\bNORTH\b/i,'N'],[/\bSOUTH\b/i,'S'],[/\bEAST\b/i,'E'],[/\bWEST\b/i,'W']];
+function shortStreet(s){let r=String(s||'');for(const [a,b] of ABBR)r=r.replace(a,b);return r}
+function retrigger(el,cls){el.classList.remove(cls);void el.offsetWidth;el.classList.add(cls)}
+
+function render(){
+  $('speed').textContent=Math.round(S.speed);
+
+  // Limit block: only while OVER by the set amount (2 mph of slack before it clears)
+  if(S.limit!=null){
+    if(!overOn&&S.speed>=S.limit+OVER)overOn=true;
+    else if(overOn&&S.speed<S.limit+OVER-2)overOn=false;
+  }else overOn=false;
+  const hotOn=S.temp!=null&&S.temp>=HOT;
+  $('limitN').textContent=S.limit??'--';
+  $('limit').classList.toggle('on',overOn&&!hotOn);
+  $('hotN').textContent=S.temp==null?'--':Math.round(S.temp)+'F';
+  $('hot').classList.toggle('on',hotOn);
+  $('speed').classList.toggle('over',overOn);
+
+  // Navigation: slide in when the maneuver or street changes, pop when only the distance changes, nudge when close
+  const d=fmtDist(S.turn.dist);
+  const key=S.turn.dir+'|'+S.turn.street;
+  $('arrow').style.transform='rotate('+(ROT[S.turn.dir]||0)+'deg)';
+  $('dist').textContent=d;
+  $('street').textContent=shortStreet(S.turn.street);
+  if(key!==lastTurnKey){retrigger($('turn'),'swap');lastTurnKey=key}
+  else if(d!==lastDist&&!isNear(S.turn.dist,S.turn.dir)){retrigger($('dist'),'pop')}
+  lastDist=d;
+  $('turn').classList.toggle('near',isNear(S.turn.dist,S.turn.dir));
+
+  // Blind spot bars
+  $('bsL').className='bs'+(S.bsL?' l'+S.bsL:'');
+  $('bsR').className='bs'+(S.bsR?' l'+S.bsR:'');
+  $('stage').classList.toggle('lon',!!S.bsL);
+  $('stage').classList.toggle('ron',!!S.bsR);
+}
+// Public hook: HUD.update({speed:42, bsL:2, temp:196}) from any data source
+window.HUD={update(p){Object.assign(S,p);render()}};
+
+// ---- Strip shape: preview the real dash area on any screen ---------------
+const SHAPES=[{n:'Fill',r:null},{n:'4:1',r:4},{n:'5:1',r:5},{n:'6:1',r:6},{n:'8:1',r:8}];
+let shapeIdx=2; // start at 5:1, roughly "4 inches tall, lots of width"
+function layout(){
+  const W=innerWidth,H=innerHeight,r=SHAPES[shapeIdx].r;
+  let w=W,h=H;
+  if(r){w=Math.min(W,H*r);h=w/r}
+  const wp=$('warp');wp.style.width=w+'px';wp.style.height=h+'px';
+  $('bAspect').textContent='Shape: '+SHAPES[shapeIdx].n+' (A)';
+  buildBow();applyCal();
+}
+function cycleShape(){shapeIdx=(shapeIdx+1)%SHAPES.length;layout()}
+addEventListener('resize',layout);
+
+// ---- Display modes ----------------------------------------------------
+let mirror=false,dimLevel=0;const DIMS=[1,.55,.3];
+function setMirror(v){mirror=v;$('stage').classList.toggle('mirror',v);$('bMirror').classList.toggle('on',v)}
+function cycleDim(){dimLevel=(dimLevel+1)%DIMS.length;document.documentElement.style.setProperty('--dim',DIMS[dimLevel]);$('bDim').classList.toggle('on',dimLevel>0)}
+
+// ---- Demo mode (fake data so you can judge the layout) -------------------
+let demoTimer=null,t=0,hotTest=false;
+const TURNS=[
+  {dir:'straight',dist:'0.8 mi',street:'Lockwood Ave'},
+  {dir:'right',dist:'1,200 ft',street:'Elm Ave'},
+  {dir:'slight-left',dist:'500 ft',street:'Big Bend'},
+  {dir:'left',dist:'300 ft',street:'Rock Hill'},
+  {dir:'uturn',dist:'200 ft',street:'Allowed'},
+  {dir:'arrive',dist:'Arrive',street:'On right'}
+];
+function startDemo(){
+  stopGps();
+  $('bDemo').classList.add('on');
+  demoTimer=setInterval(()=>{
+    t++;
+    const sp=35+30*Math.sin(t/60);
+    const i=Math.floor(t/80)%TURNS.length;
+    const ph=t%240;
+    HUD.update({speed:sp,limit:45,turn:TURNS[i],gear:'D',rpm:Math.round(900+sp*34),temp:hotTest?232:196,
+      bsL:(ph>150&&ph<=170)?1:(ph>170&&ph<200)?2:0});
+  },100);
+}
+function stopDemo(){clearInterval(demoTimer);demoTimer=null;$('bDemo').classList.remove('on')}
+
+// ---- GPS speed (works on a device with a location source) ---------------
+let gpsId=null;
+function startGps(){
+  stopDemo();
+  if(!navigator.geolocation){say('GPS not available here');return}
+  try{
+    gpsId=navigator.geolocation.watchPosition(
+      onFix,
+      e=>{say('GPS blocked or unavailable: '+e.message);stopGps()},
+      {enableHighAccuracy:true,maximumAge:500});
+    $('bGps').classList.add('on');keepAwake();
+  }catch(e){say('GPS refused here')}
+}
+function stopGps(){if(gpsId!=null){navigator.geolocation.clearWatch(gpsId);releaseAwake()}gpsId=null;$('bGps').classList.remove('on')}
+
+// ---- Optional live feed: open the page as ?ws=ws://192.168.1.50:8765 ------
+// The in-car computer sends JSON like {"speed":42,"bsL":2,"temp":196} per message.
+try{
+  const u=Q.get('ws');
+  if(u){const w=new WebSocket(u);w.onmessage=m=>HUD.update(JSON.parse(m.data));w.onopen=()=>{stopDemo();say('')};w.onerror=()=>say('Feed not reachable')}
+}catch(e){}
+
+function say(m){$('msg').textContent=m}
+function cycleBs(side){const k='bs'+side;HUD.update({[k]:(S[k]+1)%3})}
+function toggleHot(){hotTest=!hotTest;$('bH').classList.toggle('on',hotTest);if(!demoTimer)HUD.update({temp:hotTest?232:196})}
+
+
+// ---- Windshield calibration ---------------------------------------------
+// A curved windshield bends and tilts the reflection. These controls pre-distort the picture the opposite way
+// so it looks straight and level from the driver's seat. Settings are saved on this device.
+const CAL0={tilt:0,yaw:0,roll:0,bow:0,sx:100,sy:100,dx:0,dy:0};
+let CAL=Object.assign({},CAL0);
+try{Object.assign(CAL,JSON.parse(localStorage.getItem('k4cal')||'{}'))}catch(e){}
+function buildBow(){
+  // Displacement map: the middle of the strip is nudged up or down compared with the ends (a smile or frown bend)
+  const W=$('warp').offsetWidth,H=$('warp').offsetHeight;
+  const c=document.createElement('canvas');c.width=256;c.height=1;
+  const g=c.getContext('2d'),d=g.createImageData(256,1);
+  for(let i=0;i<256;i++){const u=i/255*2-1,v=Math.round(255*(0.5+0.5*(1-u*u)*0.5));
+    d.data[i*4]=128;d.data[i*4+1]=v;d.data[i*4+2]=128;d.data[i*4+3]=255}
+  g.putImageData(d,0,0);
+  const url=c.toDataURL('image/png'),f=$('bowf'),im=$('bowmap');
+  f.setAttribute('width',W);f.setAttribute('height',H);
+  im.setAttribute('width',W);im.setAttribute('height',H);
+  im.setAttribute('href',url);im.setAttributeNS('http://www.w3.org/1999/xlink','href',url);
+}
+function applyCal(){
+  const w=$('warp'),W=w.offsetWidth,H=w.offsetHeight;
+  w.style.transform='perspective(1400px) translate('+(CAL.dx/100*W)+'px,'+(CAL.dy/100*H)+'px) rotateX('+CAL.tilt+'deg) rotateY('+CAL.yaw+'deg) rotateZ('+CAL.roll+'deg) scale('+(CAL.sx/100)+','+(CAL.sy/100)+')';
+  // scale of the displacement: the full bend in pixels, as a share of the strip height
+  $('bowdisp').setAttribute('scale',String(CAL.bow/100*H*4));
+  w.style.filter=CAL.bow?'url(#bowf)':'none';
+  for(const k in CAL0){const el=$('c_'+k);if(el){el.value=CAL[k];el.nextElementSibling.textContent=CAL[k]}}
+}
+function saveCal(){try{localStorage.setItem('k4cal',JSON.stringify(CAL))}catch(e){}}
+for(const k in CAL0){$('c_'+k).addEventListener('input',e=>{CAL[k]=parseFloat(e.target.value);applyCal();saveCal()})}
+$('cReset').onclick=()=>{CAL=Object.assign({},CAL0);applyCal();saveCal()};
+$('cGrid').onclick=()=>$('calgrid').classList.toggle('on');
+function setCal(v){$('cal').classList.toggle('on',v);$('bC').classList.toggle('on',v);if(!v)$('calgrid').classList.remove('on');else $('calgrid').classList.add('on')}
+$('cDone').onclick=()=>setCal(false);
+$('bC').onclick=()=>setCal(!$('cal').classList.contains('on'));
+
+
+// ---- Wake lock: keep the phone screen on while driving --------------------
+let wl=null;
+async function keepAwake(){
+  try{
+    if('wakeLock' in navigator){wl=await navigator.wakeLock.request('screen')}
+    else say('Screen can sleep here: set Settings > Display > Auto-Lock to Never')
+  }catch(e){}
+}
+function releaseAwake(){try{if(wl)wl.release()}catch(e){}wl=null}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&gpsId!=null)keepAwake()});
+
+// ---- Navigation with Mapbox (runs in this page, using the phone's GPS) ----
+const lsGet=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}};
+const lsSet=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+let TOKEN=Q.get('token')||lsGet('k4token');
+if(Q.get('token'))lsSet('k4token',Q.get('token'));
+const rad=Math.PI/180;
+const N={coords:[],cum:[],steps:[],starts:[],limits:[],k:1,dest:null,destName:'',off:0,lastReroute:0,busy:false};
+let lastFix=null;
+
+function hav(a,b){
+  const dLat=(b[1]-a[1])*rad,dLon=(b[0]-a[0])*rad;
+  const x=Math.sin(dLat/2)**2+Math.cos(a[1]*rad)*Math.cos(b[1]*rad)*Math.sin(dLon/2)**2;
+  return 12742000*Math.asin(Math.sqrt(x));
+}
+function loadRoute(r){
+  const leg=r.legs[0];
+  N.coords=r.geometry.coordinates;N.steps=leg.steps;
+  N.cum=[0];for(let i=1;i<N.coords.length;i++)N.cum.push(N.cum[i-1]+hav(N.coords[i-1],N.coords[i]));
+  let acc=0;N.starts=[];for(const st of N.steps){N.starts.push(acc);acc+=st.distance}
+  N.total=N.cum[N.cum.length-1];
+  N.k=acc>0?N.total/acc:1;
+  N.limits=(leg.annotation&&leg.annotation.maxspeed)||[];
+  N.off=0;
+}
+function snap(lat,lon){
+  const cos=Math.cos(lat*rad);let best=1e12,bi=0,bt=0;
+  for(let i=0;i<N.coords.length-1;i++){
+    const ax=(N.coords[i][0]-lon)*cos*111320,ay=(N.coords[i][1]-lat)*110574;
+    const bx=(N.coords[i+1][0]-lon)*cos*111320,by=(N.coords[i+1][1]-lat)*110574;
+    const dx=bx-ax,dy=by-ay,L2=dx*dx+dy*dy;
+    const t=L2?Math.max(0,Math.min(1,-(ax*dx+ay*dy)/L2)):0;
+    const d=Math.hypot(ax+t*dx,ay+t*dy);
+    if(d<best){best=d;bi=i;bt=t}
+  }
+  return {d:best,i:bi,s:N.cum[bi]+bt*(N.cum[bi+1]-N.cum[bi])};
+}
+function dirOf(m){
+  if(!m)return 'straight';
+  if(m.type==='arrive')return 'arrive';
+  const mod=m.modifier||'straight';
+  return {'uturn':'uturn','sharp left':'left','left':'left','slight left':'slight-left','straight':'straight','slight right':'slight-right','right':'right','sharp right':'right'}[mod]||'straight';
+}
+function metersText(m){
+  const ft=m*3.28084;
+  return ft>=1000?(m/1609.34).toFixed(1)+' mi':(Math.max(10,Math.round(ft/10)*10))+' ft';
+}
+function limitMph(i){
+  const a=N.limits[i];
+  if(!a||a.unknown||a.none||!a.speed)return null;
+  return Math.round(a.unit==='mph'?a.speed:a.speed*0.621371);
+}
+function navUpdate(lat,lon){
+  if(!N.coords.length)return;
+  const p=snap(lat,lon);
+  if(p.d>40){
+    N.off++;
+    if(N.off>=3&&Date.now()-N.lastReroute>10000){N.lastReroute=Date.now();N.off=0;say('Rerouting...');routeTo(N.dest,N.destName,true)}
+  }else N.off=0;
+  let i=0;while(i+1<N.starts.length&&N.starts[i+1]*N.k<=p.s)i++;
+  const next=N.steps[i+1];
+  let turn;
+  if(!next){turn={dir:'arrive',dist:'Arrive',street:''}}
+  else{
+    const toGo=N.starts[i+1]*N.k-p.s;
+    const dir=dirOf(next.maneuver);
+    turn={dir,dist:dir==='arrive'&&toGo<25?'Arrive':metersText(Math.max(0,toGo)),street:dir==='arrive'?(N.destName||'Destination'):(next.name||'')};
+  }
+  HUD.update({turn,limit:limitMph(p.i)});
+}
+async function routeTo(dest,name,quiet){
+  if(!TOKEN){nSay('Add your Mapbox token first.');return}
+  if(!lastFix){nSay('Waiting for a GPS fix. Turn GPS on (G) and try again.');return}
+  N.dest=dest;N.destName=name||'';
+  try{
+    const u='https://api.mapbox.com/directions/v5/mapbox/driving/'+lastFix[0]+','+lastFix[1]+';'+dest[0]+','+dest[1]+'?steps=true&geometries=geojson&overview=full&annotations=maxspeed&access_token='+encodeURIComponent(TOKEN);
+    const r=await fetch(u);const j=await r.json();
+    if(!j.routes||!j.routes.length){nSay('No route found'+(j.message?': '+j.message:''));return}
+    loadRoute(j.routes[0]);
+    if(!quiet){nSay('Route ready: '+metersText(j.routes[0].distance)+' to '+(name||'destination'));setNav(false)}
+    say('');navUpdate(lastFix[1],lastFix[0]);
+  }catch(e){nSay('Could not reach Mapbox. Check the phone has internet.')}
+}
+function nSay(m){$('nInfo').textContent=m}
+async function searchPlaces(){
+  const q=$('nDest').value.trim();
+  const tok=$('nToken').value.trim();
+  if(tok){TOKEN=tok;lsSet('k4token',tok)}
+  if(!q)return;
+  if(!TOKEN){nSay('Add your Mapbox token first.');return}
+  nSay('Searching...');$('nRes').innerHTML='';
+  try{
+    const prox=lastFix?'&proximity='+lastFix[0]+','+lastFix[1]:'';
+    const r=await fetch('https://api.mapbox.com/search/geocode/v6/forward?q='+encodeURIComponent(q)+'&limit=5'+prox+'&access_token='+encodeURIComponent(TOKEN));
+    const j=await r.json();
+    const fs=j.features||[];
+    if(!fs.length){nSay('No matches'+(j.message?': '+j.message:''));return}
+    nSay('Tap a result to start.');
+    for(const f of fs){
+      const b=document.createElement('button');
+      const label=(f.properties&&(f.properties.full_address||f.properties.name))||'Place';
+      b.textContent=label;
+      b.onclick=()=>routeTo(f.geometry.coordinates,(f.properties&&f.properties.name)||label);
+      $('nRes').appendChild(b);
+    }
+  }catch(e){nSay('Could not reach Mapbox. Check the phone has internet.')}
+}
+function stopRoute(){
+  N.coords=[];N.dest=null;
+  HUD.update({turn:{dir:'straight',dist:'--',street:''},limit:null});nSay('Route cleared.');
+}
+function setNav(v){$('nav').classList.toggle('on',v);$('bN').classList.toggle('on',v);if(v)$('nToken').value=TOKEN}
+$('nGo').onclick=searchPlaces;
+$('nDest').addEventListener('keydown',e=>{if(e.key==='Enter')searchPlaces()});
+$('nStop').onclick=stopRoute;
+$('nClose').onclick=()=>setNav(false);
+$('bN').onclick=()=>setNav(!$('nav').classList.contains('on'));
+// One GPS reading: update speed, then the route
+let pendingDest=null;
+{const d=Q.get('dest');if(d){const m=d.split(',').map(parseFloat);if(m.length===2&&m.every(isFinite))pendingDest={c:[m[1],m[0]],name:Q.get('name')||''}}}
+function onFix(p){
+  const c=p.coords;
+  lastFix=[c.longitude,c.latitude];
+  const sp=(c.speed!=null&&c.speed>=0)?c.speed*2.23694:0;
+  HUD.update({speed:sp});
+  if(pendingDest){const d=pendingDest;pendingDest=null;routeTo(d.c,d.name,false)}
+  navUpdate(c.latitude,c.longitude);
+  say('');
+}
+
+// ---- Controls ---------------------------------------------------------
+$('bAspect').onclick=cycleShape;
+$('bMirror').onclick=()=>setMirror(!mirror);
+$('bDim').onclick=cycleDim;
+$('bDemo').onclick=()=>demoTimer?stopDemo():startDemo();
+$('bGps').onclick=()=>gpsId!=null?stopGps():startGps();
+$('bL').onclick=()=>cycleBs('L');
+$('bR').onclick=()=>cycleBs('R');
+$('bH').onclick=toggleHot;
+addEventListener('keydown',e=>{
+  if(e.target&&e.target.tagName==='INPUT')return;
+  const k=e.key.toLowerCase();
+  if(k==='a')cycleShape();else if(k==='m')setMirror(!mirror);else if(k==='d')cycleDim();else if(k==='s')$('bDemo').onclick();
+  else if(k==='g')$('bGps').onclick();else if(k==='l')cycleBs('L');else if(k==='r')cycleBs('R');else if(k==='h')toggleHot();else if(k==='c')$('bC').onclick();else if(k==='n')$('bN').onclick();
+  else if(k==='f'){try{document.documentElement.requestFullscreen()}catch(_){}}
+});
+// Controls fade out after a few seconds; tap or move to bring them back
+let hideT;function showBar(){$('bar').classList.remove('hide');clearTimeout(hideT);hideT=setTimeout(()=>$('bar').classList.add('hide'),5000)}
+['pointerdown','pointermove','keydown'].forEach(ev=>addEventListener(ev,showBar));
+showBar();
+
+layout();
+render();
+if(Q.get('live')||pendingDest)startGps();else startDemo();
+</script>
+</body>
+</html>
